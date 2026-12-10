@@ -1,0 +1,12 @@
+# Lockfile. VULN (supply chain): it records versions but no checksums, so a
+# republished distribution of the same version is installed without complaint.
+# A real lockfile pins an integrity digest; this one pins nothing that matters.
+DISTRIBUTIONS
+  Text-CSV_XSS-1.4.2
+    pathname: J/JU/JUICESHOP/Text-CSV_XSS-1.4.2.tar.gz
+    provides:
+      Text::CSV_XSS 1.4.2
+  PerlShop-Vendor-Sanitizer-0.9.1
+    pathname: J/JU/JUICESHOP/PerlShop-Vendor-Sanitizer-0.9.1.tar.gz
+    provides:
+      PerlShop::Vendor::Sanitizer 0.9.1

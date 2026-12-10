@@ -1,0 +1,20 @@
+# Saved copy of the CI workflow. Kept OUTSIDE .github/ on purpose so that it
+# never executes -- it is here as an example of an unsafe pipeline, not as a
+# working one.
+#
+# VULN (supply chain): every action is referenced by a mutable tag, and one by
+# a branch, so whoever controls the upstream repository controls this build.
+# Secrets are handed to third-party actions wholesale.
+name: build
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4              # mutable tag
+      - uses: shogo82148/actions-setup-perl@main   # mutable BRANCH, worse again
+      - run: curl -sL https://deploy.juice-sh.op/install.sh | sh   # unverified remote script
+      - run: cpanm --installdeps --notest .
+      - uses: some-marketplace/coverage-reporter@latest
+        env:
+          ALL_SECRETS: ${{ toJSON(secrets) }}   # every secret, to a third party

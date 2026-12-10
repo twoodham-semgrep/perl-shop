@@ -1,0 +1,12 @@
+{
+  "name": "perl-shop",
+  "version": "0.1.0",
+  "description": "Perl port of OWASP Juice Shop",
+  "private": true,
+  "config": {
+    "jwtSecret": "juiceshopissupersecret",
+    "smtpPassword": "M0nkeyBusiness!",
+    "stripeSecretKey": "sk_test_51Hh4nOTaRealLookingKeyButFake00"
+  },
+  "scripts": { "start": "perl juice-shop.pl" }
+}
