@@ -89,6 +89,7 @@ These are fake credentials for a fake shop in a deliberately broken app.
 | 44 | CAPTCHA bypass (replay) | `POST /feedback` | a solved `captcha_id`/answer pair never expires |
 | 45 | Weak crypto paywall | `GET /rest/premium-content` | single-byte XOR, key in `encryptionkeys/` |
 | 56 | Duplicate account registration | `POST /register` | re-register an existing address; `/forgot-password` then acts on the *first* row with that email |
+| 57 | SQL injection — order history | `GET /rest/orders/history?email=` | `' UNION SELECT id,email,password,role FROM users--`; unauthenticated, second instance of #2 |
 
 ## Supply chain
 
