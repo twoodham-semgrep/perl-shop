@@ -603,6 +603,37 @@ sub h_track_order {
     return json_response({ data => $rows });
 }
 
+# vuln-path 54: h_order_history
+# VULN (A03 injection): a second instance of the flaw in h_search, on its own
+# route.  Customer support looks an order history up by email address, and the
+# address arrives from the query string and is concatenated straight into the
+# statement instead of being bound as a parameter:
+#
+#   /rest/orders/history?email=' OR '1'='1
+#   /rest/orders/history?email=' UNION SELECT id,email,password,role FROM users--
+#
+# No authentication either, so anyone can read anyone's orders.
+sub h_order_history {
+    my ($ctx) = @_;
+    my $email = $ctx->{p}{email} // '';
+    my $sql = "SELECT o.id AS order_id, o.total, o.tracking, u.email "
+            . "FROM orders o JOIN users u ON u.id = o.user_id "
+            . "WHERE u.email = '$email' ORDER BY o.id DESC";
+    my $rows = eval { db()->selectall_arrayref($sql, { Slice => {} }) };
+    if ($@) {
+        # The query and the driver error go back to the caller, as on /search.
+        return json_response({ error => "$@", query => $sql }, status => 500);
+    }
+    return json_response({ email => $email, orders => $rows }) if wants_json($ctx);
+    my $rowhtml = join '', map {
+        qq{<tr><td>$_->{order_id}</td><td>$_->{total}</td><td>$_->{tracking}</td><td>$_->{email}</td></tr>}
+    } @$rows;
+    return html_response(layout($ctx, 'Order History', qq{<div class="card"><h1>Order History</h1>
+      <form method="get" action="/rest/orders/history">
+        <input class="f" name="email" placeholder="Customer email" value="$email"><button>Look up</button></form>
+      <table><tr><th>Order</th><th>Total</th><th>Tracking</th><th>Customer</th></tr>$rowhtml</table></div>}));
+}
+
 #------------------------------------------------------------------ admin ----
 # vuln-path 33: h_track_order
 # VULN: no authentication or authorisation check whatsoever on these routes.
@@ -1031,6 +1062,7 @@ my @ROUTES = (
     [ POST => qr{^/basket/coupon$}           => \&h_basket_coupon ],
     [ POST => qr{^/order$}                   => \&h_order ],
     [ GET  => qr{^/rest/track-order/(.+)$}   => \&h_track_order ],
+    [ GET  => qr{^/rest/orders/history$}     => \&h_order_history ],
     [ GET  => qr{^/administration$}          => \&h_admin ],
     [ GET  => qr{^/rest/admin/all-users$}    => \&h_all_users ],
     [ GET  => qr{^/rest/admin/application-configuration$} => \&h_app_config ],
