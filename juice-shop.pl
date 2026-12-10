@@ -28,6 +28,7 @@ our $VERSION = '0.1.0';
 my $ROOT = $FindBin::Bin;
 my $DBFILE = "$ROOT/data/juiceshop.sqlite";
 
+# vuln-path 01: file-scope
 # VULN: hardcoded, guessable signing secret (A02 cryptographic failures).
 my $JWT_SECRET = 'juiceshopissupersecret';
 
@@ -36,6 +37,7 @@ my $JWT_SECRET = 'juiceshopissupersecret';
 # eating the host's memory, which no challenge here depends on. Raise it if you
 # want the unbounded behaviour and can afford to restart the box.
 my $MAXEXPAND = 20_000_000;
+# vuln-path 02: file-scope
 # VULN: secrets in source, exposed again via /rest/admin/application-configuration.
 my %CONFIG = (
     application   => { name => 'perl-shop', logo => 'JuiceShop_Logo.png', welcomeBanner => 1 },
@@ -73,6 +75,7 @@ CREATE TABLE cards (id INTEGER PRIMARY KEY, user_id INTEGER, holder TEXT, number
 CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, total REAL, delivered INTEGER DEFAULT 0, tracking TEXT)
 SQL
 
+    # vuln-path 03: seed
     # VULN: passwords stored as unsalted MD5 (A02).
     my @users = (
         ['admin@juice-sh.op',      'admin123',                   'admin',    1, 'Your eldest siblings middle name?', 'Dub'],
@@ -108,8 +111,10 @@ SQL
         ['perl-shop Logo (3D-printed)','Printed in one piece, warped in two places.', 99.99, 'logo_3d.jpg'],
         ['Christmas Super-Surprise-Box (2014 Edition)','Ten bottles we could not otherwise shift.', 29.99, 'xmas.jpg'],
         ['Rippertuer Special Juice','Herbs, water, and an unlisted fourteenth ingredient.', 16.99, 'rippertuer.jpg'],
+        # vuln-path 04: seed
         # VULN: stored XSS seeded into a product description (A03).
         ['Juice Shop Coupon Finder','Get free coupons! <iframe src="javascript:alert(`xss`)"></iframe>', 0.01, 'coupon.jpg'],
+        # vuln-path 05: seed
         # VULN: sensitive/unreleased item exposed by SQLi on the search endpoint.
         ['Hueteroneel (secret recipe)','Secret, unreleased product. Internal URL: http://localhost:3000/ftp/secret-recipe.md', 49.99, 'secret.jpg'],
     );
@@ -134,6 +139,7 @@ sub unb64url { my $s = shift; $s =~ tr{-_}{+/}; $s .= '=' x ((4 - length($s) % 4
 sub make_token {
     my ($user) = @_;
     my $hdr = b64url($json->encode({ alg => 'HS256', typ => 'JWT' }));
+    # vuln-path 06: make_token
     # VULN: no expiry claim is set, so tokens are valid forever.
     my $pay = b64url($json->encode({ id => $user->{id}, email => $user->{email}, role => $user->{role} }));
     my $sig = b64url(hmac_sha256("$hdr.$pay", $JWT_SECRET));
@@ -147,6 +153,7 @@ sub verify_token {
     return undef unless defined $pay;
     my $header  = eval { $json->decode(unb64url($hdr)) } or return undef;
     my $payload = eval { $json->decode(unb64url($pay)) } or return undef;
+    # vuln-path 07: verify_token
     # VULN: the "none" algorithm is honoured, so anyone can forge any identity.
     return $payload if lc($header->{alg} // '') eq 'none';
     my $want = b64url(hmac_sha256("$hdr.$pay", $JWT_SECRET));
@@ -175,6 +182,7 @@ sub context {
     my $ctype  = $req->header('Content-Type') // '';
     if ($ctype =~ m{application/json} && length $body) {
         my $data = eval { $json->decode($body) };
+        # vuln-path 08: context
         # VULN (mass assignment): every JSON key becomes a parameter, including
         # ones the form never shows, e.g. "role".
         @{$params}{ keys %$data } = values %$data if ref $data eq 'HASH';
@@ -193,6 +201,7 @@ sub context {
     my $user;
     if ($claims && $claims->{id}) {
         $user = db()->selectrow_hashref('SELECT * FROM users WHERE id = ?', undef, $claims->{id});
+        # vuln-path 09: context
         # VULN: the role is taken from the token, not from the database, so a
         # forged ("alg":"none") token can claim role=admin.
         $user->{role} = $claims->{role} if $user && $claims->{role};
@@ -204,6 +213,7 @@ sub html_response {
     my ($body, %opt) = @_;
     my $res = HTTP::Response->new($opt{status} // 200);
     $res->header('Content-Type' => 'text/html; charset=utf-8');
+    # vuln-path 10: html_response
     # VULN: no CSP, no X-Frame-Options, no X-Content-Type-Options.
     $res->header('X-Powered-By' => "perl-shop/$VERSION Perl/$]");
     $res->push_header('Set-Cookie' => $_) for @{ $opt{cookies} || [] };
@@ -215,6 +225,7 @@ sub json_response {
     my ($data, %opt) = @_;
     my $res = HTTP::Response->new($opt{status} // 200);
     $res->header('Content-Type' => 'application/json');
+    # vuln-path 11: json_response
     # VULN: the requesting origin is reflected and credentials are allowed, so
     # any site your browser visits can read these responses as you.  A literal
     # "*" would be ignored by browsers for credentialed requests; reflecting is
@@ -292,6 +303,7 @@ sub h_home {
     return html_response(layout($ctx, 'All Products', qq{<h1>All Products</h1><div class="grid">$cards</div>}));
 }
 
+# vuln-path 12: h_home
 # VULN (A03 injection): the search term is concatenated straight into SQL, and
 # echoed back into the page unescaped. Try:  ')) UNION SELECT id,email,password,role,0,0,0,0,0 FROM users--
 sub h_search {
@@ -301,6 +313,7 @@ sub h_search {
     my ($rows, $err);
     eval { $rows = db()->selectall_arrayref($sql, { Slice => {} }); 1 } or $err = $@;
     if ($err) {
+        # vuln-path 13: h_search
         # VULN: the raw SQL error (and the query) is handed to the user.
         return html_response(layout($ctx, 'Search', "<h1>Search</h1><pre class='err'>$err</pre><pre>$sql</pre>"), status => 500);
     }
@@ -309,15 +322,18 @@ sub h_search {
         qq{<div class="card"><h3><a href="/product/$_->{id}">} . ($_->{name} // '') . qq{</a></h3>
            <p>} . ($_->{description} // '') . qq{</p><p class="price">} . ($_->{price} // '') . qq{ &curren;</p></div>}
     } @$rows;
+    # vuln-path 14: h_search
     # VULN: reflected XSS -- $q goes into the HTML as-is.
     return html_response(layout($ctx, "Search", qq{<h1>Search Results - $q</h1><div class="grid">$cards</div>}));
 }
 
 sub h_product {
     my ($ctx, $id) = @_;
+    # vuln-path 15: h_product
     # VULN: id is interpolated, so /product/1%20OR%201=1 and UNION work here too.
     my $p = db()->selectrow_hashref("SELECT * FROM products WHERE id = $id") or return not_found($ctx);
     my $revs = db()->selectall_arrayref('SELECT * FROM reviews WHERE product_id = ?', { Slice => {} }, $p->{id});
+    # vuln-path 16: h_product
     # VULN: stored XSS -- review text is rendered raw.
     my $list = join '', map { qq{<li><b>$_->{author}</b>: $_->{message}</li>} } @$revs;
     my $body = qq{<div class="card"><h1>$p->{name}</h1><p>$p->{description}</p>
@@ -334,6 +350,7 @@ sub h_product {
 
 sub h_review_post {
     my ($ctx, $id) = @_;
+    # vuln-path 17: h_review_post
     # VULN: no authentication, no authorisation, no sanitisation, no rate limit.
     db()->do('INSERT INTO reviews (product_id,author,message) VALUES (?,?,?)',
         undef, $id, $ctx->{p}{author} // 'anonymous', $ctx->{p}{message} // '');
@@ -355,6 +372,7 @@ sub login_user {
     my ($ctx) = @_;
     my $email = $ctx->{p}{email} // '';
     my $pass  = $ctx->{p}{password} // '';
+    # vuln-path 18: login_user
     # VULN: textbook SQL injection in the login query.  admin@juice-sh.op' --
     my $sql = "SELECT * FROM users WHERE email = '$email' AND password = '" . md5_hex($pass) . "' AND deleted = 0";
     my $u = eval { db()->selectrow_hashref($sql) };
@@ -368,12 +386,14 @@ sub h_login_post {
     if ($err) { return wants_json($ctx) ? json_response({ error => "$err", query => 1 }, status => 500)
                                         : h_login_form($ctx, "SQL error: $err") }
     unless ($u) {
+        # vuln-path 19: h_login_post
         # VULN: user enumeration -- the message differs for unknown accounts.
         my $known = db()->selectrow_array('SELECT COUNT(*) FROM users WHERE email = ?', undef, $ctx->{p}{email} // '');
         my $m = $known ? 'Wrong password.' : 'No such user.';
         return wants_json($ctx) ? json_response({ error => $m }, status => 401) : h_login_form($ctx, $m);
     }
     my $tok = make_token($u);
+    # vuln-path 20: h_login_post
     # VULN: session cookie without HttpOnly / Secure / SameSite.
     my @c = ("token=$tok; Path=/");
     return wants_json($ctx)
@@ -397,7 +417,9 @@ sub h_register_post {
     my ($ctx) = @_;
     my $p = $ctx->{p};
     return h_register_form($ctx, 'Email and password required') unless ($p->{email} // '') && ($p->{password} // '');
+    # vuln-path 21: h_register_post
     # VULN: no password policy at all -- "1" is a fine password.
+    # vuln-path 22: h_register_post
     # VULN: mass assignment -- POST {"email":..,"password":..,"role":"admin"} as JSON.
     my $dbh = db();
     $dbh->do('INSERT INTO users (email,password,role,security_question,security_answer,profile_image) VALUES (?,?,?,?,?,?)',
@@ -415,6 +437,7 @@ sub h_forgot_form {
     my $email = $ctx->{p}{email} // '';
     my $q = $email ? db()->selectrow_array('SELECT security_question FROM users WHERE email = ?', undef, $email) : '';
     $msg = $msg ? qq{<p class="err">$msg</p>} : '';
+    # vuln-path 23: h_forgot_form
     # VULN: the security question of any account is disclosed to anyone.
     my $hint = $q ? qq{<p>Security question: <b>$q</b></p>} : '';
     return html_response(layout($ctx, 'Forgot Password', qq{<div class="card"><h1>Forgot Password</h1>$msg
@@ -431,6 +454,7 @@ sub h_forgot_form {
 sub h_forgot_post {
     my ($ctx) = @_;
     my $p = $ctx->{p};
+    # vuln-path 24: h_forgot_post
     # VULN: no rate limiting, so the answer can simply be brute-forced.
     my $u = db()->selectrow_hashref('SELECT * FROM users WHERE email = ?', undef, $p->{email} // '');
     return h_forgot_form($ctx, 'Unknown account') unless $u;
@@ -462,6 +486,7 @@ sub h_profile {
 sub h_password_post {
     my ($ctx) = @_;
     my $u = $ctx->{user} or return redirect_to('/login');
+    # vuln-path 25: h_password_post
     # VULN: CSRF -- any site can POST this form; no old password is required.
     db()->do('UPDATE users SET password = ? WHERE id = ?', undef, md5_hex($ctx->{p}{new} // ''), $u->{id});
     return redirect_to('/profile');
@@ -471,6 +496,7 @@ sub h_profile_image {
     my ($ctx) = @_;
     my $u = $ctx->{user} or return redirect_to('/login');
     my $url = $ctx->{p}{url} // '';
+    # vuln-path 26: h_profile_image
     # VULN (SSRF): the server fetches whatever URL the user supplies, including
     # internal addresses and file:// style targets handled by the UA.
     # The request itself is the challenge and is unchanged; max_size only stops
@@ -493,6 +519,7 @@ sub h_basket {
     my ($ctx, $bid) = @_;
     my $u = $ctx->{user};
     $bid //= basket_id_for($u) // 0;
+    # vuln-path 27: h_basket
     # VULN (IDOR / broken access control): any basket id can be read, and the
     # logged-in user is never compared with the basket owner.  /basket/1
     my $b = db()->selectrow_hashref('SELECT * FROM baskets WHERE id = ?', undef, $bid)
@@ -519,16 +546,19 @@ sub h_basket {
 sub h_basket_add {
     my ($ctx) = @_;
     my $u = $ctx->{user} or return redirect_to('/login');
+    # vuln-path 28: h_basket_add
     # VULN: basket_id is trusted from the request, so items can be put into
     # (and quantities changed in) somebody else's basket.
     my $bid = $ctx->{p}{basket_id} // basket_id_for($u);
     my $qty = $ctx->{p}{quantity} // 1;
+    # vuln-path 29: h_basket_add
     # VULN: negative quantities are accepted and reduce the order total.
     db()->do('INSERT INTO basket_items (basket_id,product_id,quantity) VALUES (?,?,?)',
         undef, $bid, $ctx->{p}{product_id}, $qty);
     return redirect_to("/basket/$bid");
 }
 
+# vuln-path 30: h_basket_add
 # VULN: "encrypted" coupons are just ROT13 over base64 of MMMDD-NN, and the
 # scheme is leaked in /ftp/coupons_2013.md.bak, so valid coupons are forgeable.
 sub coupon_encode { my $s = shift; $s =~ tr/A-Za-z/N-ZA-Mn-za-m/; encode_base64($s, '') }
@@ -554,6 +584,7 @@ sub h_order {
         'SELECT COALESCE(SUM(p.price*bi.quantity),0) FROM basket_items bi JOIN products p ON p.id=bi.product_id WHERE bi.basket_id = ?',
         undef, $bid);
     $total = $total * (100 - coupon_discount($b->{coupon})) / 100;
+    # vuln-path 31: h_order
     # VULN: predictable, sequential tracking ids (and no payment is taken).
     my $tracking = sprintf '%s-%08d', 'ORD', ($bid * 1000 + int(rand 1000));
     db()->do('INSERT INTO orders (user_id,total,tracking) VALUES (?,?,?)', undef, $b->{user_id}, $total, $tracking);
@@ -563,6 +594,7 @@ sub h_order {
       . q{<p>Track it at <a href="/rest/track-order/%s">/rest/track-order/%s</a></p></div>}, $total, $tracking, $tracking));
 }
 
+# vuln-path 32: h_order
 # VULN: the tracking id lands in SQL unquoted -- /rest/track-order/' OR '1'='1
 sub h_track_order {
     my ($ctx, $id) = @_;
@@ -572,6 +604,7 @@ sub h_track_order {
 }
 
 #------------------------------------------------------------------ admin ----
+# vuln-path 33: h_track_order
 # VULN: no authentication or authorisation check whatsoever on these routes.
 sub h_admin {
     my ($ctx) = @_;
@@ -589,17 +622,20 @@ sub h_admin {
 
 sub h_all_users { json_response({ data => db()->selectall_arrayref('SELECT * FROM users', { Slice => {} }) }) }
 
+# vuln-path 34: h_all_users
 # VULN: the whole configuration, secrets included, is public.
 sub h_app_config { json_response({ config => \%CONFIG }) }
 
 sub h_api_user {
     my ($ctx, $id) = @_;
+    # vuln-path 35: h_api_user
     # VULN (IDOR): any user record, password hash and security answer included.
     my $u = db()->selectrow_hashref('SELECT * FROM users WHERE id = ?', undef, $id) or return not_found($ctx);
     return json_response({ data => $u });
 }
 
 #-------------------------------------------------------- files & the rest ----
+# vuln-path 36: h_api_user
 # VULN (path traversal + poison null byte): the extension allow-list is checked
 # on the full string, but the path is truncated at a NUL before opening.
 #   /ftp/package.json.bak%2500.md   /ftp/../juice-shop.pl%00.md
@@ -631,6 +667,7 @@ sub h_ftp {
     return $res;
 }
 
+# vuln-path 37: h_ftp
 # VULN: arbitrary file write -- the filename is taken from the query string and
 # is never normalised, so ?file=../juice-shop.pl overwrites the application.
 sub h_upload {
@@ -647,6 +684,7 @@ sub h_upload {
     return json_response({ status => 'success', path => $dest, size => -s $dest });
 }
 
+# vuln-path 38: h_upload
 # VULN (unvalidated redirect, allowlist bypass): the target only has to
 # *contain* an allowlisted string anywhere, so these all pass:
 #   /redirect?to=https://evil.example/?x=https://owasp.org
@@ -662,6 +700,7 @@ sub h_redirect {
     return html_response(layout($ctx, 'Redirect', "<p class='err'>Unrecognized target: $to</p>"), status => 406);
 }
 
+# vuln-path 39: h_redirect
 # VULN (command injection): the host parameter is interpolated into a shell.
 #   /rest/metrics/ping?host=127.0.0.1;id
 sub h_ping {
@@ -672,6 +711,7 @@ sub h_ping {
     return html_response(layout($ctx, 'Ping', "<h1>Ping $host</h1><pre>$out</pre>"));
 }
 
+# vuln-path 40: h_ping
 # VULN (remote code execution): B2B orders are "evaluated" so that customers
 # can submit computed line totals.  {"orderLines":"system('id')"}
 sub h_b2b {
@@ -682,6 +722,7 @@ sub h_b2b {
     return json_response({ orderLines => $expr, result => (defined $result ? "$result" : "$@") });
 }
 
+# vuln-path 41: h_b2b
 # VULN (insecure deserialization): the session-continuation cookie is a
 # base64-encoded Storable blob that is thawed without any validation.
 sub h_continue {
@@ -698,10 +739,12 @@ sub h_continue {
 sub h_feedback {
     my ($ctx) = @_;
     if ($ctx->{req}->method eq 'POST') {
+        # vuln-path 42: h_feedback
         # VULN: stored XSS, and user_id is attacker-controlled (feedback can be
         # filed in somebody else's name).
         my $cid = $ctx->{p}{captcha_id} // 0;
         my (undef, $answer) = captcha_for($cid);
+        # vuln-path 43: h_feedback
         # VULN: the captcha is never invalidated, so one solved pair can be
         # replayed for ever -- and the id is chosen by the client.
         return html_response(layout($ctx, 'Customer Feedback',
@@ -797,6 +840,7 @@ sub refuse_cross_site {
 }
 
 #------------------------------------------------- vulnerable components ----
+# vuln-path 44: refuse_cross_site
 # VULN (vulnerable component): perl-shop sanitises customer feedback with a
 # vendored copy of Sanitizer.pm 0.9.1, which is known to be bypassable.
 # See supply-chain/ADVISORY.md and the pin in cpanfile.
@@ -811,7 +855,9 @@ sub sanitize_html { PerlShop::Vendor::Sanitizer->clean($_[0]) }
 #   <!DOCTYPE order [ <!ENTITY secret SYSTEM "file:///etc/hostname"> ]>
 #   <order><note>&secret;</note></order>
 #
+# vuln-path 45: sanitize_html
 # VULN (XXE data access): any file the server can read comes back in the reply.
+# vuln-path 46: sanitize_html
 # VULN (XXE DoS): nested entities expand exponentially ("billion laughs").
 #
 sub xml_expand {
@@ -878,6 +924,7 @@ sub h_xml_order {
 }
 
 #--------------------------------------------------- observability leaks ----
+# vuln-path 47: h_xml_order
 # VULN (exposed access log): the request log is served to anyone, and it
 # records the bearer token of every authenticated request, so reading it is
 # enough to take over the accounts that used the shop.
@@ -893,6 +940,7 @@ sub h_support_logs {
     return $res;
 }
 
+# vuln-path 48: h_support_logs
 # VULN (exposed metrics): operational counters plus internal details that have
 # no business being public.
 sub h_metrics {
@@ -918,6 +966,7 @@ MET
 }
 
 #----------------------------------------------------- broken automation ----
+# vuln-path 49: h_metrics
 # VULN (CAPTCHA bypass): the challenge is derived from an id the client sends
 # back, nothing is stored server-side, and a solved pair stays valid forever --
 # so one solution can be replayed for every submission.
@@ -929,6 +978,7 @@ sub captcha_for {
 }
 
 #------------------------------------------------------ cryptographic rot ----
+# vuln-path 50: captcha_for
 # VULN (weak crypto / premium paywall): premium content is "encrypted" with a
 # single-byte XOR against the key in encryptionkeys/premium.key.
 sub premium_key {
@@ -1046,12 +1096,14 @@ sub main {
         while (my $req = $conn->get_request) {
             my $res = eval { dispatch($req) };
             if ($@) {
+                # vuln-path 51: main
                 # VULN: unhandled exceptions are returned verbatim, stack and all.
                 my $e = $@;
                 $res = HTTP::Response->new(500);
                 $res->header('Content-Type' => 'text/plain');
                 $res->content("perl-shop error:\n$e");
             }
+            # vuln-path 52: main
             # VULN (observability): the access log keeps the bearer token of
             # every request and is served from /support/logs.  The path is
             # written raw, so %0a in a URL forges log lines (log injection).

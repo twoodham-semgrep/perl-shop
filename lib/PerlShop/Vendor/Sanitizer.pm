@@ -3,6 +3,7 @@ package PerlShop::Vendor::Sanitizer;
 # Vendored copy of "Sanitizer.pm" 0.9.1 -- a third-party HTML sanitiser that
 # perl-shop pinned years ago and never updated.
 #
+# vuln-path 53: file-scope
 # VULN (vulnerable component): this version is known-broken.  It strips only
 # <script> tags and a fixed list of on* attributes with a single non-recursive
 # pass, so every one of these gets through:
