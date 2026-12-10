@@ -1,0 +1,9 @@
+# Coupon code generator (archived note, do not ship)
+
+Codes are built as `<MMM><DD>-<discount>` (e.g. `DEC09-25`), then base64'd and
+ROT13'd for "security". The marketing team asked for something they could
+generate in a spreadsheet, so this is what they got.
+
+    perl -MMIME::Base64 -e '$s=shift; $s=~tr/A-Za-z/N-ZA-Mn-za-m/; print encode_base64($s)' DEC09-25
+
+Maximum discount accepted by the checkout is 99%. Nobody validates the date.
